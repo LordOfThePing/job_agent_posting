@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Resume Generator
+the user — Resume Generator
 ================================
 Generates a tailored PDF resume based on a Job Description.
 
@@ -12,9 +12,9 @@ specifically for that role. No per-position JSON sidecars are generated —
 only the PDF.
 
 One PDF is kept per ROLE PROFILE / POSITION under tailored_resumes/ (e.g.
-Resume_FullStack_Dotnet.pdf), not one per job application. Re-running the
+Pedro_Flynn_FullStack_Dotnet.pdf), not one per job application. Re-running the
 generator for the same role profile overwrites that position's PDF. The
-fixed-name Resume.pdf upload copy is refreshed from whichever
+fixed-name Pedro_Flynn_Resume.pdf upload copy is refreshed from whichever
 position file was just generated.
 
 Usage:
@@ -54,13 +54,14 @@ except ImportError:
 
 # ─── Paths ──────────────────────────────────────────────────────────────────
 SCRIPT_DIR = Path(__file__).parent
-BASE_RESUME = SCRIPT_DIR / "base_resume.json"
-OUTPUT_DIR = SCRIPT_DIR / "tailored_resumes"
-TRACKER_FILE = SCRIPT_DIR / "job_tracker.json"
+import paths
+BASE_RESUME = paths.RESUME_JSON
+OUTPUT_DIR = paths.RESUMES_DIR
+TRACKER_FILE = paths.TRACKER
 # Fixed-name upload copies, one per language, refreshed from whichever position
 # file was just generated. English keeps the "Resume" name; Spanish uses "CV".
-UPLOAD_PATH = SCRIPT_DIR / "Resume.pdf"
-UPLOAD_PATH_ES = SCRIPT_DIR / "CV.pdf"
+UPLOAD_PATH = paths.upload_resume("en")
+UPLOAD_PATH_ES = paths.upload_resume("es")
 UPLOAD_PATHS = {"en": UPLOAD_PATH, "es": UPLOAD_PATH_ES}
 
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -95,27 +96,9 @@ ROLE_KEYWORDS = {
 # generating a new PDF for every single job application (which would bloat
 # the git history with binary files). The agent picks the file matching the
 # job's role profile and reuses it; only regenerates if missing or stale.
-POSITION_FILES = {
-    "fullstack_dotnet":     "FullStack_Dotnet",
-    "backend":              "Backend",
-    "devops":               "DevOps",
-    "data_ai":              "Data_AI",
-    "web_dev":              "WebDev",
-    "ux_ui":                "UX_UI",
-    "game_dev":             "GameDev",
-    "computer_engineering": "Computer_Engineering",
-    "computer_security":    "Computer_Security",
-}
-
-
-def position_filename(role_key: str, lang: str = "en") -> str:
-    """Return the stable filename stem (no extension) for a role profile.
-
-    Spanish resumes get an _ES suffix so both language versions can live side
-    by side in tailored_resumes/.
-    """
-    suffix = "_ES" if lang == "es" else ""
-    return f"Resume_{POSITION_FILES.get(role_key, role_key)}{suffix}"
+# The table and naming live in tracker.py (no reportlab needed to look up a
+# file name); re-exported here for existing callers.
+from tracker import POSITION_FILES, position_filename  # noqa: E402,F401
 
 
 # ─── Localisation ────────────────────────────────────────────────────────────
@@ -534,7 +517,7 @@ def update_tracker(entry: dict):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Resume Generator")
+    parser = argparse.ArgumentParser(description="the user Resume Generator")
     parser.add_argument("--jd", help="Path to JD text file")
     parser.add_argument("--jd-text", help="JD text inline")
     parser.add_argument("--jd-url", help="URL of the job posting (for tracking only)")
@@ -546,7 +529,7 @@ def main():
     parser.add_argument("--list-roles", action="store_true", help="List available role profiles")
     parser.add_argument("--no-track", action="store_true", help="Skip adding to tracker")
     parser.add_argument("--eu", action="store_true", help="Add EU work authorization note (Spanish/EU citizenship) for EU job applications")
-    parser.add_argument("--lang", default="en", choices=["en", "es"], help="Resume language (es writes Resume_<Role>_ES.pdf)")
+    parser.add_argument("--lang", default="en", choices=["en", "es"], help="Resume language (es writes Pedro_Flynn_<Role>_ES.pdf)")
     args = parser.parse_args()
 
     # Load base resume
@@ -613,7 +596,7 @@ def main():
             "role_profile": role_key,
             "location": args.location or "",
             "jd_url": args.jd_url or "",
-            "resume_pdf": f"tailored_resumes/{Path(output_path).name}",
+            "resume_pdf": paths.rel_to_data(Path(output_path)),
             "status": "Applied",
             "notes": ""
         }

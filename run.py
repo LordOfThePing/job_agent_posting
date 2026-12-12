@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import re
 import os
 import subprocess
 import sys
@@ -38,25 +39,25 @@ for _stream_name in ("stdout", "stderr"):
         except Exception:
             pass
 
-from dotenv import load_dotenv
-from typesafe_sdk import TypeSafeClient
+import paths
+import llm
+import screen_rules
 
 from apply import apply_to_posting, _detect_ats
 from debug_apply import _VENDOR_FLOWS, _resolve_url
 from browser import browser, ensure_linkedin_signed_in, extract_linkedin_posting
-from decide import should_skip
+from decide import Decision, should_skip
+import usage
 from jev_questions import posting_screen
 from search import build_linkedin_search_url, find_posting_ids
 from tracker import append_application, resume_for, update_application_status, TRACKER_PATH
+import learnings
 
-load_dotenv()
-
-if not os.getenv("TYPESAFE_API_KEY"):
-    raise SystemExit("TYPESAFE_API_KEY missing in .env")
+paths.load_env()
 
 ROOT = Path(__file__).parent
-CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-RUNS_DIR = ROOT / "runs"
+CFG = json.loads(paths.CONFIG.read_text(encoding="utf-8"))
+RUNS_DIR = paths.RUNS_DIR
 
 
 class _RunWriter:
@@ -133,10 +134,10 @@ def _check_company_ok(company: str, role_profile: str) -> tuple[bool, str]:
 def _capture_incomplete_artifacts(page, slug: str, pid: str) -> dict:
     """Dump page HTML + screenshot when an apply ends Incomplete.
 
-    These live under `runs/<slug>/incompletes/<pid>.{html,png}` so a human
-    (or a future automated fix pass) can reconstruct what the page actually
-    looked like at the failure point. Returns a dict of relative paths +
-    the final URL, safe to drop into the apply_result event.
+    Fallback only — the vendor flow in apply.py normally captures the ATS tab
+    itself (into `<pid>.html/.png/.txt`). This routine captures whatever `page`
+    points to (usually LinkedIn), writing to `<pid>_linkedin.html/.png` so it
+    can never clobber the ATS capture.
     """
     out: dict[str, str | None] = {
         "final_url": None, "html_path": None, "screenshot_path": None,
@@ -148,24 +149,33 @@ def _capture_incomplete_artifacts(page, slug: str, pid: str) -> dict:
         print(f"         capture: mkdir failed ({e})")
         return out
 
+    page_url = ""
     try:
-        out["final_url"] = page.url
+        page_url = page.url or ""
     except Exception:
         pass
+    out["final_url"] = page_url
+    is_linkedin = "linkedin.com" in page_url
+    tag = "linkedin" if is_linkedin else "fallback"
+    if is_linkedin:
+        print(f"         capture: WARNING — capturing LinkedIn tab, not the ATS. "
+              f"Vendor flow should have already captured the ATS tab. url={page_url}")
+    else:
+        print(f"         capture: fallback tab url={page_url}")
 
-    html_path = inc_dir / f"{pid}.html"
+    html_path = inc_dir / f"{pid}_{tag}.html"
     try:
         html = page.content()
         html_path.write_text(html, encoding="utf-8", errors="replace")
-        out["html_path"] = str(html_path.relative_to(ROOT)).replace("\\", "/")
+        out["html_path"] = str(html_path.relative_to(paths.DATA_DIR)).replace("\\", "/")
         print(f"         capture: html -> {out['html_path']} ({len(html)} chars)")
     except Exception as e:
         print(f"         capture: html failed ({e})")
 
-    png_path = inc_dir / f"{pid}.png"
+    png_path = inc_dir / f"{pid}_{tag}.png"
     try:
         page.screenshot(path=str(png_path), full_page=True, timeout=5000)
-        out["screenshot_path"] = str(png_path.relative_to(ROOT)).replace("\\", "/")
+        out["screenshot_path"] = str(png_path.relative_to(paths.DATA_DIR)).replace("\\", "/")
         print(f"         capture: screenshot -> {out['screenshot_path']}")
     except Exception as e:
         print(f"         capture: screenshot failed ({e})")
@@ -173,9 +183,29 @@ def _capture_incomplete_artifacts(page, slug: str, pid: str) -> dict:
     return out
 
 
+# Titles the CLAUDE.md skip patterns always reject — decided by code, no Jev call.
+_SENIORITY_SKIP_RX = re.compile(
+    r"\b(lead|principal|staff|architect|head of|director|vice president|vp|manager|gerente|jefe)\b", re.I)
+_SPECIALIST_SKIP_RX = re.compile(
+    r"\b(ui/ux|ux/ui|ux designer|ui designer|product designer|game (developer|designer)|unity developer|"
+    r"unreal developer|mlops|sre\b|site reliability)", re.I)
+
+
+def _rule_screen(title: str) -> str | None:
+    """A skip reason when a code rule settles the posting, else None."""
+    t = title or ""
+    m = _SENIORITY_SKIP_RX.search(t)
+    if m:
+        return f"rule: seniority title '{m.group(0)}'"
+    m = _SPECIALIST_SKIP_RX.search(t)
+    if m:
+        return f"rule: specialist title '{m.group(0)}'"
+    return None
+
+
 def _process_entry(
     entry: dict,
-    client: TypeSafeClient,
+    client,  # TypeSafeClient, or None when Jev is off
     page,
     daily_remaining: int,
     live: bool,
@@ -223,17 +253,36 @@ def _process_entry(
             print(f"  [{pid}] SKIP description too short ({len(desc)} chars) | {title}")
             continue
 
-        state, questions = posting_screen(title, desc)
-        try:
-            response = client.system_one(state=state, questions=questions)
-        except Exception as e:
-            print(f"  [{pid}] JEV_ERROR {e}")
-            continue
-
-        decision = should_skip(response.answers)
+        # Token priority (the user, 2026-12-02): code rules -> cached verdict ->
+        # Jev. Claude is never used for screening.
+        cached = learnings.screen_cached(pid)
+        rule = _rule_screen(title)
+        if cached:
+            decision = Decision(cached["skip"], cached["reason"] + " (cached)", cached.get("role_profile"))
+            fit_pct = int(cached.get("fit_pct") or 0)
+            usage.record("rule", "screen_cache")
+        elif rule:
+            decision = Decision(True, rule, None)
+            fit_pct = 0
+            usage.record("rule", "screen_rule")
+        elif client is None:
+            # No-LLM default (2026-12-10): the same questions answered by code.
+            decision, fit_pct = screen_rules.screen(title, desc, entry["role_profile"])
+            usage.record("rule", "screen_rules")
+        else:
+            state, questions = posting_screen(title, desc)
+            try:
+                response = client.system_one(state=state, questions=questions)
+            except Exception as e:
+                print(f"  [{pid}] JEV_ERROR {e}")
+                continue
+            usage.record("jev", "screen")
+            decision = should_skip(response.answers)
+            fit_ans = response.answers.get("role_profile_fits")
+            fit_pct = int(round(fit_ans.noul * 100)) if fit_ans is not None else 0
+            learnings.screen_remember(pid, title, company, decision.skip, decision.reason,
+                                      decision.role_profile, fit_pct)
         verdict = "APPLY" if not decision.skip else "SKIP"
-        fit_ans = response.answers.get("role_profile_fits")
-        fit_pct = int(round(fit_ans.noul * 100)) if fit_ans is not None else 0
         print(
             f"  [{pid}] {verdict:5s} fit={fit_pct:3d}% {decision.reason:50s}"
             f" profile={decision.role_profile or '-'} | {title}  @ {company}"
@@ -277,13 +326,20 @@ def _process_entry(
                 })
             continue
 
+        dead = learnings.is_dead_url(posting_url)
+        if dead:
+            print(f"         LEARNED SKIP: url previously ended as {dead}")
+            continue
+
         print(f"         applying ...")
         tb_text: str | None = None
+        learnings.begin_attempt(posting_url, company)
         try:
             result = apply_to_posting(
                 page, posting_url, company=company,
                 role_profile=decision.role_profile or entry["role_profile"],
                 jev_client=client,
+                capture_base=RUNS_DIR / run_slug / "incompletes" / str(pid),
             )
         except Exception as e:
             tb_text = traceback.format_exc()
@@ -297,7 +353,17 @@ def _process_entry(
 
         artifacts: dict = {}
         if not result.get("ok"):
-            artifacts = _capture_incomplete_artifacts(page, run_slug, str(pid))
+            # External ATS flows capture their own tab before closing it;
+            # only fall back to the LinkedIn tab for Easy Apply / no-button.
+            artifacts = result.get("artifacts") or _capture_incomplete_artifacts(page, run_slug, str(pid))
+            if artifacts.get("page_text"):
+                print(f"         page said: {artifacts['page_text'][:300]}")
+        learnings.end_attempt(
+            bool(result.get("ok")), status,
+            final_url=artifacts.get("final_url") or result.get("notes", "") or posting_url,
+            artifacts={k: artifacts.get(k) for k in ("html_path", "screenshot_path", "text_path")},
+            company=company,
+        )
 
         new_id = append_application(
             company=company or "(unknown)",
@@ -326,7 +392,7 @@ def _process_entry(
                 "screenshot_path": artifacts.get("screenshot_path"),
                 "traceback": tb_text,
             })
-        # Per CLAUDE.md: Incompletes should NOT count toward the daily
+        # Per project policy: Incompletes should NOT count toward the daily
         # cap — only successful submissions do. Dry mode keeps counting
         # (see path above) because the "count" there means "would-apply".
         if result.get("ok"):
@@ -358,7 +424,7 @@ _todays_incompletes = _all_incompletes
 
 
 def _retry_incompletes(
-    client: TypeSafeClient, page, writer: "_RunWriter", run_slug: str,
+    client, page, writer: "_RunWriter", run_slug: str,
 ) -> int:
     """Re-attempt every Incomplete entry by its ATS URL.
 
@@ -391,7 +457,19 @@ def _retry_incompletes(
         if not url:
             print(f"  [{e.get('id')}] no URL on row, skipping")
             continue
+        dead = learnings.is_dead_url(url)
+        if dead:
+            print(f"  [{e.get('id')}] LEARNED SKIP {company}: url previously ended as {dead}")
+            continue
+        if _company_excluded(company):
+            # Learned 2026-12-01: retry re-attempted BairesDev #109 although
+            # it is in excluded_companies.
+            print(f"  [{e.get('id')}] SKIP excluded_company '{company}'")
+            continue
         print(f"  [{e.get('id')}] retrying {company} — {title}")
+        hint = learnings.host_hint(url)
+        if hint:
+            print(f"         learned: {hint}")
         print(f"         url: {url}")
 
         # Dispatch to the vendor handler directly: on a retry the URL is
@@ -400,7 +478,16 @@ def _retry_incompletes(
         # "no_apply_button". Mirror debug_apply's behavior instead.
         tb_text: str | None = None
         vendor = _detect_ats(url)
+        learnings.begin_attempt(url, company, vendor)
         flow = _VENDOR_FLOWS.get(vendor) or _VENDOR_FLOWS.get("unknown")
+        if "linkedin.com/jobs/view" in url:
+            # LinkedIn-hosted (Easy Apply) rows go through the LinkedIn flow.
+            _li_url = url
+            _li_cap = RUNS_DIR / run_slug / "incompletes" / f"{pid}_ats"
+
+            def flow(pg, company, role_profile, resume_pdf_path, jev_client=None):
+                return apply_to_posting(pg, _li_url, company=company, role_profile=role_profile,
+                                        jev_client=jev_client, capture_base=_li_cap)
         if flow is None:
             result = {"ok": False, "reason": f"Incomplete - no_handler:{vendor}", "method": "retry"}
         else:
@@ -409,19 +496,25 @@ def _retry_incompletes(
             new_page = None
             try:
                 new_page = page.context.new_page()
-                new_page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                __import__("apply").goto_with_retry(new_page, url)
                 try:
                     new_page.wait_for_load_state("load", timeout=10_000)
                 except Exception:
                     pass
                 new_page.wait_for_timeout(1500)
                 resume_rel = resume_for(role_profile)
-                resume_path = (ROOT / resume_rel).resolve()
-                result = flow(
-                    new_page, company=company, role_profile=role_profile,
+                resume_path = paths.data_path(resume_rel).resolve()
+                from apply import run_vendor_flow
+                result = run_vendor_flow(
+                    flow, new_page, company=company, role_profile=role_profile,
                     resume_pdf_path=resume_path, jev_client=client,
                 )
                 result.setdefault("method", "retry")
+                from apply import refine_result
+                result = refine_result(new_page, result)
+                if not result.get("ok"):
+                    from apply import capture_page
+                    result["artifacts"] = capture_page(new_page, RUNS_DIR / run_slug / "incompletes" / str(pid))
                 # Capture where we ended up BEFORE closing the tab.
                 try:
                     _end_url_for_bail = new_page.url
@@ -447,10 +540,25 @@ def _retry_incompletes(
                     try: new_page.close()
                     except Exception: pass
         status = "Applied" if result.get("ok") else result.get("reason", "Incomplete - unknown")
+        prior = e.get("status", "") or ""
+        if (not result.get("ok") and status.startswith("Incomplete - exception")
+                and prior.startswith("Incomplete") and "exception" not in prior):
+            # A transient error (net::ERR_CONNECTION_RESET on Workday,
+            # 2026-12-01) must not replace a more informative status.
+            print(f"         transient {status}; keeping prior status")
+            status = prior
         print(f"         result: {status}")
         artifacts: dict = {}
         if not result.get("ok"):
-            artifacts = _capture_incomplete_artifacts(page, run_slug, str(pid))
+            artifacts = result.get("artifacts") or _capture_incomplete_artifacts(page, run_slug, str(pid))
+            if artifacts.get("page_text"):
+                print(f"         page said: {artifacts['page_text'][:300]}")
+        learnings.end_attempt(
+            bool(result.get("ok")), status,
+            final_url=locals().get("_end_url_for_bail", "") or url,
+            artifacts={k: artifacts.get(k) for k in ("html_path", "screenshot_path", "text_path")},
+            company=company,
+        )
         prior_status = e.get("status", "")
         note = f"retry {datetime.now().isoformat(timespec='seconds')}: {prior_status} -> {status}"
         bail_url = ""
@@ -533,7 +641,8 @@ def main(filter_query: str | None = None, live: bool = False, retry_incompletes:
         print(f"inter_query_sleep_seconds: {inter_sleep}")
     print(f"run id: {run_slug}")
 
-    with TypeSafeClient() as client, browser() as page:
+    print(f"LLM tier (Jev): {llm.jev_status()}")
+    with llm.jev_client() as client, browser() as page:
         # Gate: require an authenticated LinkedIn session before we spend a
         # single Jev call. Unauthenticated searches burn 429s and bad data.
         print("\nchecking LinkedIn sign-in ...")
@@ -579,6 +688,10 @@ def main(filter_query: str | None = None, live: bool = False, retry_incompletes:
     writer.write({"type": "end", "ended_at": datetime.now().isoformat(timespec="seconds"),
                   "total_applied": daily_collected, "exit_code": 0})
     writer.close()
+    try:
+        print(f"learnings report: {learnings.write_report()}")
+    except Exception as ex:
+        print(f"learnings report failed: {ex}")
     return 0
 
 

@@ -1,0 +1,21 @@
+{
+  "_help": "Copy to profile.json in your data folder and fill in. The agent supports candidates based in Argentina only. Empty values fall back to base_resume.json -> personal.",
+  "name": "",
+  "email_default": "",
+  "email_overrides": {},
+  "phone_cc": "+54",
+  "phone_local": "",
+  "country": "Argentina",
+  "city": "",
+  "linkedin_url": "",
+  "github_url": "",
+  "years_experience": "",
+  "authorized_eu": false,
+  "authorized_us": false,
+  "authorized_latam": false,
+  "current_company": "",
+  "stack_summary": "",
+  "salary_expectation_usd_monthly": 0,
+  "salary_by_role": {},
+  "years_by_tech": {}
+}

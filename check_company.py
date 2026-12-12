@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Duplicate-Application Guard
+the user — Duplicate-Application Guard
 ==========================================
 Run this BEFORE applying to a company to decide whether it's safe to apply.
 
@@ -31,7 +31,8 @@ from datetime import datetime
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).parent
-TRACKER_FILE = SCRIPT_DIR / "job_tracker.json"
+import paths
+TRACKER_FILE = paths.TRACKER
 
 DEFAULT_DAYS_THRESHOLD = 60
 

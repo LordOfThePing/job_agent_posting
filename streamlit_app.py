@@ -1,6 +1,6 @@
 """Streamlit UI for the job-apply agent.
 
-A Streamlit shell around `run.py` that gives the user a visible dashboard
+Personal tool: a shell around `run.py` that gives the user a visible dashboard
 instead of raw stdout. Lets you kick off a dry or live run, watch the log
 stream live, toggle role profiles + daily cap without editing config.json
 by hand, and see the latest applications in the tracker.

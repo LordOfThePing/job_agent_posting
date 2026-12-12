@@ -13,6 +13,7 @@ port, then connect Playwright to it over the Chrome DevTools Protocol.
 
 from __future__ import annotations
 
+import os
 import re
 
 import socket
@@ -36,7 +37,8 @@ def _safe_print(s: str) -> None:
         enc = getattr(sys.stdout, "encoding", None) or "ascii"
         print(s.encode(enc, errors="replace").decode(enc, errors="replace"))
 
-CHROME_PROFILE_DIR = Path(__file__).parent / ".chrome-profile"
+import paths
+CHROME_PROFILE_DIR = paths.CHROME_PROFILE
 CDP_PORT = 9222
 
 CHROME_PATHS = [
@@ -83,6 +85,53 @@ def _ensure_chrome_running(port: int = CDP_PORT) -> None:
     raise RuntimeError(f"Chrome did not open CDP port {port} within 10s")
 
 
+# Answer for any native "Open file" dialog a click triggers (an "Upload resume"
+# / "Attach" button wired to a hidden <input type=file>). Without a listener
+# Chrome opens the Windows file explorer and the run stalls on it.
+UPLOAD_FILE = paths.upload_resume("en")
+
+
+def _on_file_chooser(chooser) -> None:
+    try:
+        chooser.set_files(str(UPLOAD_FILE))
+        print(f"    file chooser: auto-selected {UPLOAD_FILE.name}")
+    except Exception as e:
+        print(f"    file chooser: could not set {UPLOAD_FILE.name}: {type(e).__name__}: {e}")
+
+
+_TRACKERS = re.compile(r"tiktok|linkedin\.com/wa|google|facebook|doubleclick|hotjar|segment|sentry|analytics|clarity", re.I)
+
+
+def _on_response(resp) -> None:
+    """JOB_AGENT_DEBUG_NET=1: print form submissions and their server verdict
+    (e.g. a 422 with the validation message), skipping ad/analytics pings."""
+    try:
+        req = resp.request
+        if req.method not in ("POST", "PUT", "PATCH") or _TRACKERS.search(resp.url):
+            return
+        line = f"    net: {req.method} {resp.status} {resp.url[:120]}"
+        if resp.status >= 400:
+            body = re.sub(r"<[^>]+>", " ", resp.text() or "")
+            msgs = re.findall(r"[^\s.]{0,40}[^.\n]{0,60}(?:no puede estar en blanco|can't be blank|is invalid|"
+                              r"no es válido|is required|obligatorio)[^.\n]{0,40}", body, re.I)
+            line += " | " + " / ".join(dict.fromkeys(m.strip() for m in msgs))[:400]
+        _safe_print(line)
+    except Exception:
+        pass
+
+
+def _attach_file_chooser(page: Page) -> None:
+    try:
+        page.on("filechooser", _on_file_chooser)
+    except Exception:
+        pass
+    if os.environ.get("JOB_AGENT_DEBUG_NET"):
+        try:
+            page.on("response", _on_response)
+        except Exception:
+            pass
+
+
 @contextmanager
 def browser():
     """Yield a Playwright Page attached to real Chrome via CDP."""
@@ -90,6 +139,10 @@ def browser():
     with sync_playwright() as pw:
         cdp = pw.chromium.connect_over_cdp(f"http://localhost:{CDP_PORT}")
         ctx = cdp.contexts[0] if cdp.contexts else cdp.new_context()
+        # Every tab, including ones opened later (ATS popups, new_page()).
+        for pg in ctx.pages:
+            _attach_file_chooser(pg)
+        ctx.on("page", _attach_file_chooser)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
             yield page

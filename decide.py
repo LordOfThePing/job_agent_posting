@@ -43,7 +43,7 @@ def should_skip(answers) -> Decision:
         return Decision(True, "title is Lead/Principal/Staff/Architect", role_profile)
     if n("requires_five_plus_years") >= YES:
         return Decision(True, "requires 5+ years of experience", role_profile)
-    # 4+ years is close to typical candidate experience; adjust as needed.
+    # 4+ years is close to the user's real experience (~3.5 yrs engineering since
     # Apr 2023 at Middlesoft) — apply anyway and be transparent in form fields.
     # Noul kept in the bundle but no longer gates apply.
     if n("niche_enterprise_stack") >= YES:
@@ -54,7 +54,7 @@ def should_skip(answers) -> Decision:
         return Decision(True, "cloud-infra-only specialist role", role_profile)
     if n("pay_below_1500_usd_monthly") >= YES:
         return Decision(True, "pay below USD 1,500/month", role_profile)
-    # On-site-only is no longer a skip on its own — the agent will apply to
+    # On-site-only is no longer a skip on its own — the user will apply to
     # LATAM/US on-site roles. Relocation outside LATAM/US below still skips.
     if n("requires_relocation_outside_latam_us") >= YES:
         return Decision(True, "requires relocation outside LATAM / US", role_profile)

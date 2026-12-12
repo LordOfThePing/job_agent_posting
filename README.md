@@ -1,17 +1,11 @@
 # Job Agent
 
 Autonomous job-search-and-apply agent for LinkedIn + Indeed, with a Streamlit
-dashboard on top. Built on Playwright (attached to a real Chrome via CDP so
-LinkedIn's anti-bot path doesn't block it), [TypeSafe / Jev][typesafe] for the
-screening calls, and a small routing layer that recognizes 9 ATS vendors
-(Greenhouse, Lever, Ashby, SmartRecruiters, Breezy, Teamtailor, Recruitee,
-BambooHR, iCIMS/Workday/Oracle HCM detection).
-
-> **This is a reference implementation**, not a plug-and-play tool. It's
-> shared publicly so others can crib the ATS-handler patterns, the deterministic
-> form-fill layer, and the Jev-driven generic apply. Expect to edit code before
-> it runs for you — the "Configure" section below lists every file you need to
-> touch.
+dashboard, an attached-real-Chrome browser (via CDP, so LinkedIn's anti-bot
+doesn't block it), and vendor-specific apply flows for Greenhouse, Lever,
+Ashby, SmartRecruiters, Breezy, Teamtailor, Recruitee, BambooHR, iCIMS,
+Workday, plus a generic fallback driven by [TypeSafe / Jev][typesafe] when
+the deterministic rules don't know a field.
 
 > **⚠️ Terms-of-service notice.** Automated applying is against the ToS of
 > LinkedIn, Indeed, and most ATSes. Running this risks your accounts. Use for
@@ -22,19 +16,55 @@ BambooHR, iCIMS/Workday/Oracle HCM detection).
 
 ## What it does
 
-- **Searches** LinkedIn (and Indeed) via guest API using queries you define in
-  `config.json`.
-- **Screens** each posting with Jev (lead/principal / years-required / stack
-  mismatch / pay / location / language) and a deterministic `decide.should_skip`
-  truth table.
-- **Dedupes** against `job_tracker.json` using the policy in `APPLICATION_POLICY.md`.
-- **Applies** via LinkedIn Easy Apply or the posting's external ATS, with
-  fallbacks for `vendor=unknown` driven by Jev.
-- **Logs** each outcome to `job_tracker.json` + `.xlsx` and emits a per-run
-  JSONL to `runs/<timestamp>.jsonl` for the Streamlit history view.
-- **Pauses**, never silent-submits, when it hits CAPTCHAs (interactive v2 /
-  hCaptcha), account walls (Workday / iCIMS / Oracle HCM), or government-ID
-  fields it doesn't have in `secrets.json`.
+- **Searches** LinkedIn (and Indeed) via guest API using queries you define
+  in `config.json`.
+- **Screens** each posting against a deterministic rules table
+  (`screen_rules.py`) and — optionally, if `use_jev=true` — against Jev's
+  typed questions for the fuzzier judgment calls.
+- **Dedupes** against the tracker using the policy in `APPLICATION_POLICY.md`.
+- **Applies** via LinkedIn Easy Apply or the posting's external ATS. Unknown
+  fields are deferred to Jev for classification; known-but-unanswered
+  questions get stored in `learnings.json` and the "Needs you" tab in the UI.
+- **Logs** each outcome to `job_tracker.json` + `.xlsx` and a per-run JSONL
+  under `runs/` for the History view.
+- **Pauses**, never silent-submits, on interactive CAPTCHAs, account walls
+  (Workday / iCIMS / Oracle HCM), or government-ID fields it doesn't have in
+  `secrets.json`.
+
+## Architecture: code vs. data
+
+Code and personal data are kept apart. The code folder (this repo) has no
+personal information. On first run, the agent creates a **data folder** and
+seeds it from the templates shipped here. By default:
+
+| OS      | Data folder                                          |
+| ------- | ---------------------------------------------------- |
+| Windows | `%APPDATA%\JobAgent`                                 |
+| macOS   | `~/Library/Application Support/JobAgent`             |
+| Linux   | `$XDG_DATA_HOME/job-agent` (default `~/.local/share/job-agent`) |
+
+Override with:
+- `JOB_AGENT_DATA` environment variable, **or**
+- A `data_dir.txt` file in the code folder containing one line, a path (use `.`
+  to keep data in the repo folder itself).
+
+See `paths.py`.
+
+Inside the data folder:
+
+```
+<data folder>/
+├── profile.json              ← who you are (name, phone, emails, work auth)
+├── secrets.json              ← DNI / passport / password master
+├── base_resume.json          ← resume content (used by resume_generator.py)
+├── config.json               ← search queries, daily cap, filters
+├── job_tracker.json / .xlsx  ← application log
+├── learnings.json            ← taught answers to custom-question labels
+├── tailored_resumes/*.pdf    ← one per role_profile
+├── runs/<slug>.jsonl         ← per-run artifacts
+├── .env                      ← TYPESAFE_API_KEY=sk-...
+└── .chrome-profile/          ← persistent LinkedIn session
+```
 
 ## Run the whole app
 
@@ -45,55 +75,41 @@ pip install -r requirements.txt
 python -m playwright install chromium
 ```
 
-Set your TypeSafe API key in a `.env` file at the repo root — `run.py` and
-`apply_loop.py` refuse to start without it:
+### 2. Fill in your profile
+
+The first `python` import of any module creates the data folder and seeds
+`config.json` from the template. Copy the remaining templates and fill them in:
+
+```bash
+# Figure out where your data folder is (first line = path)
+python paths.py
+
+# From the repo folder, into your data folder:
+cp profile.template.json  "$(python paths.py)/profile.json"
+cp secrets.template.json  "$(python paths.py)/secrets.json"
+```
+
+Then edit `profile.json`, `secrets.json`, and `config.json` in that folder.
+`profile.json` fields that are empty fall back to `base_resume.json → personal`
+where available.
+
+Set your TypeSafe API key in `.env` inside the data folder (not the code
+folder):
 
 ```
 TYPESAFE_API_KEY=sk-...
 ```
 
-([TypeSafe / Jev][typesafe] is the typed-question SDK used for posting
-screening and field classification.)
-
-### 2. Configure (required — none of these work out of the box)
-
-Copy the templates and fill in your data:
-
-```bash
-cp secrets.template.json secrets.json
-cp base_resume.template.json base_resume.json
-```
-
-Then open each of these and replace the placeholders:
-
-| File                      | What to change                                                          |
-| ------------------------- | ----------------------------------------------------------------------- |
-| `apply.py`                | The `CANDIDATE` dict (name, emails, phone, LinkedIn/GitHub URLs, etc.)  |
-| `credentials.py`          | `_CANDIDATE_EMAIL_BASE` (your Gmail base used for +tag vendor aliases)  |
-| `secrets.json`            | `dni` / `passport_number` / `password_master` for account-wall ATSes    |
-| `base_resume.json`        | Your full resume content — consumed by `resume_generator.py`            |
-| `config.json`             | `search_runs` queries, daily cap, excluded companies, role profiles     |
-
-Also tune per-role salary floors in `apply.py` (`SALARY_EXPECTATION_USD_MONTHLY`)
-and cover-letter copy in `_COVER_LETTER_VARIANTS` / `_ROLE_PHRASES`.
-
 ### 3. Provide at least one resume PDF
 
-You have two options:
+Two options:
 
-**Easy path — drop a single PDF.** Put `Resume.pdf` in the repo root. Every
-`role_profile` will fall back to it when the per-role PDF is missing. Good
-for a quick trial run.
-
-```
-job_agent_posting/
-├── Resume.pdf             ← your pre-built resume, any format
-├── apply.py
-└── ...
-```
+**Easy path — drop one PDF.** Put a single `Resume.pdf` in your data folder.
+It's used for every `role_profile` when the per-role tailored PDF is missing.
 
 **Full path — generate per-role PDFs from `base_resume.json`.** Fill in
-`base_resume.json` (copied from the template) and run:
+`base_resume.json` (create it in your data folder; take the fields from a
+real resume) and run:
 
 ```bash
 python resume_generator.py --role fullstack_dotnet --no-track
@@ -101,104 +117,109 @@ python resume_generator.py --role fullstack_dotnet --lang es --no-track
 # ...one per role_profile you plan to use
 ```
 
-Generated PDFs land in `tailored_resumes/Resume_<Role>.pdf` and get picked
-up automatically.
+### 4. Sign in once
 
-### 4. Launch the dashboard (recommended)
+```bash
+python login.py
+```
+
+Opens the attached Chrome window. Sign in to LinkedIn by hand; the session
+persists in `.chrome-profile/` inside the data folder.
+
+### 5. Launch the dashboard
 
 ```bash
 streamlit run streamlit_app.py
 ```
 
-Opens at http://localhost:8501. Kick off a dry or live run, watch the log +
-per-posting fit/decision table stream live, browse past runs under `runs/`,
-and triage `Incomplete` rows with the HTML + screenshot captures.
+Opens at http://localhost:8501. Tabs: Overview, Run Agent, Applications,
+Learn, Needs you, Settings.
 
-### 5. Or run from the CLI
+### Or run from the CLI
 
 ```bash
 python run.py                       # all enabled queries, dry (no applies)
 python run.py "AI Engineer"         # one query, dry
 python run.py --live                # all queries, actually apply
-python run.py --live "AI Engineer"  # one query, actually apply
 python run.py --retry-incompletes   # retry today's Incomplete rows
-```
-
-### Useful side commands
-
-```bash
-python incompletes_report.py                    # triage Incomplete rows
-python debug_apply.py <tracker_id>              # retry a single posting
+python debug_apply.py <id>          # retry one tracker entry
+python incompletes_report.py        # triage surface
 python check_company.py "Acme" --role-profile backend
 ```
 
 ## Attaching Playwright to your Chrome
 
-LinkedIn blocks fresh Playwright profiles, so `browser.py` attaches to a real
-Chrome window over the CDP (Chrome DevTools Protocol) port and reuses a
-persistent, repo-local profile at `.chrome-profile/` (gitignored).
+`browser.py` attaches to a real Chrome window over CDP (`http://localhost:9222`)
+and reuses the persistent profile at `<data folder>/.chrome-profile/`.
 
 **On Windows**, `browser.py` auto-launches Chrome from its usual install path
-with the right flags — you don't need to do anything manually. The first time
-you run a live flow, a blank Chrome window opens; sign in to LinkedIn by hand
-once and future runs reuse the session.
+with the right flags — you don't need to do anything.
 
-**On macOS**, start Chrome yourself before the first run:
+**On macOS / Linux**, launch Chrome yourself before the first run:
 
 ```bash
+# macOS
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
   --remote-debugging-port=9222 \
-  --user-data-dir="$PWD/.chrome-profile" \
+  --user-data-dir="$(python paths.py)/.chrome-profile" \
   --no-first-run --no-default-browser-check
-```
 
-**On Linux:**
-
-```bash
+# Linux
 google-chrome \
   --remote-debugging-port=9222 \
-  --user-data-dir="$PWD/.chrome-profile" \
+  --user-data-dir="$(python paths.py)/.chrome-profile" \
   --no-first-run --no-default-browser-check
 ```
 
-Then sign in to LinkedIn in that window once. `browser.py` connects to
-`http://localhost:9222` and uses the first context/page. See `CDP_PORT` and
-`CHROME_PATHS` in `browser.py` to customize.
+Then sign in to LinkedIn once in that window.
 
-## Project layout
+## Project layout (code folder)
 
 ```
-apply.py              — vendor-specific apply flows (9 ATSes + Easy Apply + generic)
+run.py                — orchestrator entry point
+apply.py              — vendor-specific apply flows (9+ ATSes + Easy Apply + generic)
 apply_loop.py         — long-running worker loop
-browser.py            — Playwright-over-CDP setup, Chrome attach
-check_company.py      — duplicate-application guard (see APPLICATION_POLICY.md)
-config.json           — run settings (search queries, cap, filters)
+browser.py            — Playwright-over-CDP attach, auto-launch Chrome
+candidate.py          — profile.json loader, cover-letter templates, salary tables
+check_company.py      — duplicate-application guard
 credentials.py        — per-vendor password + email alias derivation
 debug_apply.py        — reapply a single posting with the tab kept open
-decide.py             — truth-table on top of Jev's answers
-incompletes_report.py — triage surface for Incomplete rows
-jev_questions.py      — the TypeSafe question bundle for screening
-login.py              — LinkedIn sign-in state check
+decide.py             — truth-table on top of screen_rules + Jev
+human_wait.py         — small randomized delays to look human
+incompletes_report.py — Incomplete triage surface
+jev_questions.py      — TypeSafe typed questions for screening + field class.
+learnings.py          — taught answers cache (label → answer)
+llm.py                — thin OpenAI/Anthropic client used by teach_chat
+login.py              — LinkedIn sign-in check + prompt
+paths.py              — data folder resolver + template seeding
 resume_generator.py   — render tailored_resumes/*.pdf from base_resume.json
-run.py                — the orchestrator
+retry_queue.py        — scheduled retries after rate limits / auth expiry
+screen_rules.py       — deterministic skip rules (titles, YOE, specialist)
 search.py             — LinkedIn guest-search API client
-streamlit_app.py      — the dashboard
-tracker.py            — job_tracker.{json,xlsx} writer
+streamlit_app.py      — dashboard entrypoint
+teach_chat.py         — conversational "teach me X" page backend
+tracker.py            — job_tracker.{json,xlsx} writer + status updates
+ui_actions.py         — Streamlit callbacks (start/stop runs, retries)
+ui_data.py            — Streamlit read-side helpers
+usage.py              — LLM token/$ tracking
+app_pages/*           — Streamlit multipage views
 ```
 
 ## Caveats
 
-- The public tree is kept in sync from a separate private repo via a scrub
-  script, so the two can drift between releases.
-- Cover-letter templates, `_ROLE_PHRASES`, and `SALARY_EXPECTATION_USD_MONTHLY`
-  in `apply.py` are all seeded with a .NET / TypeScript / Python background.
-  Edit them to your stack and rates.
+- The public tree is mirrored from a separate private repo via a scrub
+  script, so it may lag behind the private by one release.
+- Cover-letter templates in `candidate.py` are seeded with a .NET /
+  TypeScript / Python background. Adjust `_ROLE_PHRASES` and `stack_summary`
+  for your voice.
 - Vendor flows are tuned against LATAM / US / EU English + Spanish postings.
-  Portuguese / German are covered in the apply-vocabulary regex but less tested.
-- Workday / Oracle HCM / iCIMS detect-and-bail (`account_required`) rather
-  than auto-creating accounts without explicit `secrets.json` opt-in.
-- Streamlit dashboard runs clean with only `Resume.pdf` in the root — you
-  don't need to touch `base_resume.json` just to try it out.
+  Portuguese / German are covered in the apply-vocabulary regex but less
+  tested.
+- Workday / Oracle HCM / iCIMS account-create flows require
+  `password_master` + `secrets.json` opt-in; otherwise they detect and bail
+  with `account_required`.
+- Streamlit dashboard runs clean with only a `Resume.pdf` in the data
+  folder; you don't need to fill `base_resume.json` just to try it out.
 
 ## License
 

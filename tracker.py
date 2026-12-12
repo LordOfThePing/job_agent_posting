@@ -20,8 +20,9 @@ from typing import Any
 
 import openpyxl
 
-TRACKER_PATH = Path(__file__).parent / "job_tracker.json"
-TRACKER_XLSX_PATH = Path(__file__).parent / "job_tracker.xlsx"
+import paths
+TRACKER_PATH = paths.TRACKER
+TRACKER_XLSX_PATH = paths.TRACKER_XLSX
 
 _CATEGORY_LABELS: dict[str, str] = {
     "fullstack_dotnet":     "Fullstack .NET",
@@ -147,38 +148,33 @@ def update_application_status(
     return False
 
 
-RESUME_BY_PROFILE = {
-    "fullstack_dotnet": "tailored_resumes/Resume_FullStack_Dotnet.pdf",
-    "backend": "tailored_resumes/Resume_Backend.pdf",
-    "devops": "tailored_resumes/Resume_DevOps.pdf",
-    "data_ai": "tailored_resumes/Resume_Data_AI.pdf",
-    "web_dev": "tailored_resumes/Resume_WebDev.pdf",
-    "ux_ui": "tailored_resumes/Resume_UX_UI.pdf",
-    "game_dev": "tailored_resumes/Resume_GameDev.pdf",
-    "computer_engineering": "tailored_resumes/Resume_Computer_Engineering.pdf",
-    "computer_security": "tailored_resumes/Resume_Computer_Security.pdf",
+# One resume PDF per role profile, kept under tailored_resumes/ in the data
+# folder and reused across applications; resume_generator.py writes them.
+POSITION_FILES = {
+    "fullstack_dotnet":     "FullStack_Dotnet",
+    "backend":              "Backend",
+    "devops":               "DevOps",
+    "data_ai":              "Data_AI",
+    "web_dev":              "WebDev",
+    "ux_ui":                "UX_UI",
+    "game_dev":             "GameDev",
+    "computer_engineering": "Computer_Engineering",
+    "computer_security":    "Computer_Security",
 }
 
 
-_ROOT_RESUME_FALLBACK = Path(__file__).parent / "Resume.pdf"
+def position_filename(role_key: str, lang: str = "en") -> str:
+    """Stable file name stem for a role profile: "<Name>_<Position>", plus
+    "_ES" for the Spanish version."""
+    import candidate  # local: candidate -> paths, kept out of import time
+    suffix = "_ES" if lang == "es" else ""
+    return f"{candidate.file_prefix()}_{POSITION_FILES.get(role_key, role_key)}{suffix}"
 
 
-def resume_for(role_profile: str) -> str:
-    """Return the resume PDF path (relative to repo root) for this role_profile.
-
-    Resolution order:
-      1. If the mapped `tailored_resumes/Resume_<Role>.pdf` exists, use it.
-      2. Else if a top-level `Resume.pdf` is present, use that as the
-         single-resume fallback (useful when the user drops a pre-built PDF
-         instead of running `resume_generator.py`).
-      3. Else return the mapped path anyway — the upload call will surface
-         a clear FileNotFound to the apply handler, which is better than
-         silently swapping profiles.
-    """
-    mapped = RESUME_BY_PROFILE.get(role_profile, RESUME_BY_PROFILE["fullstack_dotnet"])
-    root = Path(__file__).parent
-    if (root / mapped).exists():
-        return mapped
-    if _ROOT_RESUME_FALLBACK.exists():
-        return "Resume.pdf"
-    return mapped
+def resume_for(role_profile: str, lang: str = "en") -> str:
+    """Resume PDF for a role profile, relative to the data folder
+    ("tailored_resumes/<Name>_<Position>.pdf"). Unknown profiles get the
+    first configured position."""
+    if role_profile not in POSITION_FILES:
+        role_profile = next(iter(POSITION_FILES))
+    return f"tailored_resumes/{position_filename(role_profile, lang)}.pdf"

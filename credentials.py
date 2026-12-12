@@ -1,18 +1,15 @@
 """Secrets + per-vendor credential derivation for account-wall ATSes.
 
-`secrets.json` (gitignored) holds the candidate's government ID and a
-password master. This module reads it, derives a per-vendor password +
-email alias for use by the apply handlers, and records each account
-creation to `account_credentials.json` (also gitignored) so the user can
-retrieve the login later.
+`secrets.json` (gitignored) holds the user's DNI and a password master. This
+module reads it, derives a per-vendor password + email alias for use by
+the apply handlers, and records each account creation to
+`account_credentials.json` (also gitignored) so the user can retrieve the
+login later.
 
 Copy `secrets.template.json` to `secrets.json` and fill it in to enable
-account-creation + government-ID-filling paths. Without `secrets.json` the
-apply handlers bail (`account_required` / `govt_id_required`) so the agent
-never blindly submits empty fields.
-
-Before running, edit `_CANDIDATE_EMAIL_BASE` below (or wire a loader that
-reads it from `profile.json` / env).
+account-creation + DNI-filling paths. Without `secrets.json` the apply
+handlers bail as before (`account_required` / `govt_id_required`) so the
+agent never blindly submits empty fields.
 """
 
 from __future__ import annotations
@@ -24,12 +21,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).parent
-SECRETS_PATH = ROOT / "secrets.json"
-CREDENTIALS_PATH = ROOT / "account_credentials.json"
-TEMPLATE_PATH = ROOT / "secrets.template.json"
+import paths
 
-_CANDIDATE_EMAIL_BASE = "you@example.com"
+SECRETS_PATH = paths.SECRETS
+CREDENTIALS_PATH = paths.CREDENTIALS
+TEMPLATE_PATH = paths.SECRETS_TEMPLATE
+
 
 
 class SecretsNotConfigured(Exception):
@@ -81,7 +78,7 @@ def get_gender() -> str:
 
 
 def get_date_of_birth() -> str:
-    """ISO date string YYYY-MM-DD, or ''. The user fills this in secrets.json
+    """ISO date string YYYY-MM-DD, or ''. the user fills this in secrets.json
     to let the agent handle LATAM wizards (HiringRoom / Selenios) that
     gate step 2 on birthday."""
     s = _load_secrets()
@@ -96,6 +93,31 @@ def get_nationality() -> str:
 def get_document_type() -> str:
     s = _load_secrets()
     return (s.get("document_type") or "DNI").strip()
+
+
+def get_province() -> str:
+    """Province of residence (e.g. 'Buenos Aires')."""
+    return (_load_secrets().get("province") or "Buenos Aires").strip()
+
+
+def get_city() -> str:
+    """Localidad / city of residence (e.g. 'Ingeniero Maschwitz')."""
+    return (_load_secrets().get("city") or "").strip()
+
+
+def get_partido() -> str:
+    """Partido / department containing the city (e.g. 'Escobar')."""
+    return (_load_secrets().get("partido") or "").strip()
+
+
+def get_address_line1() -> str:
+    """Street address (e.g. 'Av. Example 123'). Empty when not set."""
+    return (_load_secrets().get("address_line1") or "").strip()
+
+
+def get_postal_code() -> str:
+    """Postal code (e.g. '1623' or CPA 'B1623XXX'). Empty when not set."""
+    return (_load_secrets().get("postal_code") or "").strip()
 
 
 def has_password_master() -> bool:
@@ -114,14 +136,16 @@ def _vendor_slug(company_or_host: str) -> str:
 
 
 def vendor_email(company_or_host: str) -> str:
-    """The user's address with a +tag per vendor so inbound mail is sortable.
+    """The candidate's default address with a +tag per vendor so inbound mail is sortable.
 
-    Gmail treats `you+<tag>@example.com` as the same mailbox but the
+    Gmail treats `<user>+<tag>@gmail.com` as the same mailbox but the
     tag survives into the To: header, so the user can filter per vendor.
     """
+    import candidate
+    base = candidate.load()["email_default"]
     tag = _vendor_slug(company_or_host)
-    local, _, domain = _CANDIDATE_EMAIL_BASE.partition("@")
-    return f"{local}+{tag}@{domain}" if tag else _CANDIDATE_EMAIL_BASE
+    local, _, domain = base.partition("@")
+    return f"{local}+{tag}@{domain}" if tag and domain else base
 
 
 def vendor_password(company_or_host: str) -> str:

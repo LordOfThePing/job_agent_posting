@@ -1,4 +1,4 @@
-"""Surface: what's Incomplete, why, how to unblock it.
+"""Surface for the user: what's Incomplete, why, how to unblock it.
 
 Prints a table of every tracker row whose status starts with "Incomplete",
 classified by root cause (account_required / govt_id_required /
@@ -22,7 +22,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-TRACKER = ROOT / "job_tracker.json"
+import paths
+TRACKER = paths.TRACKER
 
 
 def _ats_url(entry: dict) -> str:

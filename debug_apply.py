@@ -22,44 +22,26 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from dotenv import load_dotenv
-from typesafe_sdk import TypeSafeClient
+import paths
+import llm
 
 from apply import (
     apply_ashby, apply_avature, apply_bamboohr, apply_breezy, apply_generic,
     apply_greenhouse, apply_hiringroom, apply_icims, apply_indeed, apply_lever,
-    apply_recruitee, apply_smartrecruiters, apply_teamtailor, _detect_ats,
+    apply_recruitee, apply_smartrecruiters, apply_teamtailor, _detect_ats, VENDOR_FLOWS,
 )
 from browser import browser
 from tracker import resume_for, update_application_status
+import learnings
 
-load_dotenv()
+paths.load_env()
 
 ROOT = Path(__file__).parent
-TRACKER = ROOT / "job_tracker.json"
-DEBUG_DIR = ROOT / "runs" / "debug"
+TRACKER = paths.TRACKER
+DEBUG_DIR = paths.RUNS_DIR / "debug"
 
-_VENDOR_FLOWS = {
-    "greenhouse": apply_greenhouse,
-    "lever": apply_lever,
-    "ashby": apply_ashby,
-    "smartrecruiters": apply_smartrecruiters,
-    "breezy": apply_breezy,
-    "teamtailor": apply_teamtailor,
-    "recruitee": apply_recruitee,
-    "bamboohr": apply_bamboohr,
-    "hiringroom": apply_hiringroom,
-    "avature": apply_avature,
-    "icims": apply_icims,
-    "indeed": apply_indeed,
-    "unknown": apply_generic,
-}
-
-try:
-    from apply import apply_workday  # optional; added when PwC gets a handler
-    _VENDOR_FLOWS["workday"] = apply_workday
-except Exception:
-    pass
+# One registry for every entry point (run.py, debug_apply.py, the app).
+_VENDOR_FLOWS = dict(VENDOR_FLOWS)
 
 
 def _load_entry(tid: int) -> dict:
@@ -112,12 +94,12 @@ def _capture(page, tid: int, suffix: str) -> dict:
         pass
     try:
         (base.with_suffix(".html")).write_text(page.content(), encoding="utf-8", errors="replace")
-        out["html"] = str(base.with_suffix(".html").relative_to(ROOT)).replace("\\", "/")
+        out["html"] = str(base.with_suffix(".html").relative_to(paths.DATA_DIR)).replace("\\", "/")
     except Exception as e:
         print(f"  capture html failed: {e}")
     try:
         page.screenshot(path=str(base.with_suffix(".png")), full_page=True, timeout=6000)
-        out["png"] = str(base.with_suffix(".png").relative_to(ROOT)).replace("\\", "/")
+        out["png"] = str(base.with_suffix(".png").relative_to(paths.DATA_DIR)).replace("\\", "/")
     except Exception as e:
         print(f"  capture png failed: {e}")
     return out
@@ -130,13 +112,24 @@ def debug_one(tid: int, keep_open: bool = False) -> bool:
         raise SystemExit(f"[{tid}] no URL in notes or jd_url")
     vendor = _detect_ats(url)
     company = entry.get("company", "")
+    os.environ.setdefault("JOB_AGENT_COMPANY", company)  # for the "waiting for you" banner
     role_profile = entry.get("role_profile", "") or "fullstack_dotnet"
     resume_rel = resume_for(role_profile)
-    resume_path = (ROOT / resume_rel).resolve()
+    resume_path = paths.data_path(resume_rel).resolve()
     if not resume_path.exists():
         raise SystemExit(f"[{tid}] resume missing: {resume_path}")
 
     flow = _VENDOR_FLOWS.get(vendor)
+    if "linkedin.com/jobs/view" in url:
+        # Easy Apply / LinkedIn-hosted rows: drive the LinkedIn flow, not the
+        # generic ATS handler (learned 2026-12-01, Oowlish #139).
+        vendor = "linkedin"
+        from apply import apply_to_posting
+
+        def flow(pg, company, role_profile, resume_pdf_path, jev_client=None, _u=url):
+            return apply_to_posting(pg, _u, company=company, role_profile=role_profile,
+                                    jev_client=jev_client,
+                                    capture_base=DEBUG_DIR / f"{tid}_{datetime.now():%H%M%S}_ats")
     print(f"\n### debug_apply tid={tid} company={company!r} vendor={vendor}")
     print(f"    url: {url}")
     print(f"    resume: {resume_rel}")
@@ -144,25 +137,33 @@ def debug_one(tid: int, keep_open: bool = False) -> bool:
         print(f"    NO HANDLER registered for vendor={vendor} — cannot drive the form.")
         return False
 
-    with TypeSafeClient() as client, browser() as page:
+    with llm.jev_client() as client, browser() as page:
         new_page = page.context.new_page()
+        result: dict = {}  # defined before goto so the finally block can read it
         try:
-            new_page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            __import__("apply").goto_with_retry(new_page, url)
             try:
                 new_page.wait_for_load_state("load", timeout=10_000)
             except Exception:
                 pass
             new_page.wait_for_timeout(1500)
             print(f"    landed: {new_page.url}")
+            hint = learnings.host_hint(new_page.url)
+            if hint:
+                print(f"    learned: {hint}")
+            learnings.begin_attempt(new_page.url, company, vendor)
             try:
-                result = flow(
-                    new_page, company=company, role_profile=role_profile,
+                from apply import run_vendor_flow
+                result = run_vendor_flow(
+                    flow, new_page, company=company, role_profile=role_profile,
                     resume_pdf_path=resume_path, jev_client=client,
                 )
             except Exception as ex:
                 tb = traceback.format_exc()
                 print(f"    EXCEPTION in flow: {ex}\n{tb}")
                 result = {"ok": False, "reason": f"Incomplete - exception: {type(ex).__name__}"}
+            from apply import refine_result
+            result = refine_result(new_page, result)
             status = "Applied" if result.get("ok") else result.get("reason", "Incomplete - unknown")
             print(f"    -> {status}")
 
@@ -170,6 +171,17 @@ def debug_one(tid: int, keep_open: bool = False) -> bool:
             if not result.get("ok"):
                 art = _capture(new_page, tid, "fail")
                 print(f"    artifacts: html={art.get('html')} png={art.get('png')}")
+                try:
+                    txt = new_page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+                    print(f"    page said: {' '.join(txt.split())[:400]}")
+                except Exception:
+                    pass
+            learnings.end_attempt(
+                bool(result.get("ok")), status,
+                final_url=(new_page.url if not new_page.is_closed() else url),
+                artifacts={"html_path": art.get("html"), "screenshot_path": art.get("png")},
+                company=company,
+            )
 
             # Stash where the agent ended on bail so the next retry can
             # resume there instead of re-navigating to the original job
@@ -180,6 +192,11 @@ def debug_one(tid: int, keep_open: bool = False) -> bool:
                 try:
                     bail_url = new_page.url or ""
                 except Exception:
+                    bail_url = ""
+                # Learned 2026-12-01 (#128/#135/#137): a tab that never
+                # navigated reports about:blank; saving it made every later
+                # retry open an empty tab and fail as no_form.
+                if not bail_url.startswith("http"):
                     bail_url = ""
                 print(f"    last_step_url: {bail_url}")
 
@@ -194,9 +211,12 @@ def debug_one(tid: int, keep_open: bool = False) -> bool:
             # the agent saw and finish manually. Close on success (the
             # thanks page isn't useful to inspect) or when --close-on-fail
             # is passed. Explicit --keep-open forces keep.
+            # A CAPTCHA stop is always kept open: the filled tab is exactly
+            # what the user needs to solve the puzzle and submit.
+            captcha_stop = "captcha" in str(result.get("reason") or "").lower()
             should_close = (
                 result.get("ok", False)
-                or ("--close-on-fail" in sys.argv and not keep_open)
+                or ("--close-on-fail" in sys.argv and not keep_open and not captcha_stop)
             )
             if should_close and new_page is not None:
                 try:

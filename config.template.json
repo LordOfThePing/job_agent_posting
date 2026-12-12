@@ -1,74 +1,123 @@
 {
   "_readme": [
-    "Configuration for an automated job-search-and-apply run.",
+    "Configuration for your automated job-search-and-apply runs.",
     "Edit values here to tweak behavior without changing any code or prompts.",
     "At the start of each run, read this file and follow it as the run plan.",
     "'search_runs' is processed IN ORDER, top to bottom, until the run ends",
     "(either all entries are exhausted or 'daily_application_cap' is hit)."
   ],
-
   "search_runs": [
-    { "search_query": "AI Engineer",           "role_profile": "data_ai",              "max_applications": 4 },
-    { "search_query": "Data Engineer",         "role_profile": "data_ai",              "max_applications": 4 },
-    { "search_query": "Web Developer",         "role_profile": "web_dev",              "max_applications": 3 },
-    { "search_query": "UI/UX Developer",       "role_profile": "ux_ui",                "max_applications": 3 },
-    { "search_query": "Game Developer",        "role_profile": "game_dev",             "max_applications": 3 },
-    { "search_query": ".NET Developer",        "role_profile": "fullstack_dotnet",     "max_applications": 2 },
-    { "search_query": "Full Stack Developer",  "role_profile": "fullstack_dotnet",     "max_applications": 2 },
-    { "search_query": "Backend Developer",     "role_profile": "backend",              "max_applications": 2 },
-    { "search_query": "DevOps Engineer",       "role_profile": "devops",               "max_applications": 2 },
-    { "search_query": "Computer Engineer",     "role_profile": "computer_engineering", "max_applications": 1 },
-    { "search_query": "Cybersecurity Engineer", "role_profile": "computer_security",   "max_applications": 2 },
-    { "search_query": "Cloud Security Engineer", "role_profile": "computer_security",  "max_applications": 2 }
+    {
+      "search_query": "AI Engineer",
+      "role_profile": "data_ai",
+      "max_applications": 4
+    },
+    {
+      "search_query": "Data Engineer",
+      "role_profile": "data_ai",
+      "max_applications": 4
+    },
+    {
+      "search_query": "Web Developer",
+      "role_profile": "web_dev",
+      "max_applications": 3
+    },
+    {
+      "search_query": "UI/UX Developer",
+      "role_profile": "ux_ui",
+      "max_applications": 3
+    },
+    {
+      "search_query": "Game Developer",
+      "role_profile": "game_dev",
+      "max_applications": 3
+    },
+    {
+      "search_query": ".NET Developer",
+      "role_profile": "fullstack_dotnet",
+      "max_applications": 2
+    },
+    {
+      "search_query": "Full Stack Developer",
+      "role_profile": "fullstack_dotnet",
+      "max_applications": 2
+    },
+    {
+      "search_query": "Backend Developer",
+      "role_profile": "backend",
+      "max_applications": 2
+    },
+    {
+      "search_query": "DevOps Engineer",
+      "role_profile": "devops",
+      "max_applications": 2
+    },
+    {
+      "search_query": "Computer Engineer",
+      "role_profile": "computer_engineering",
+      "max_applications": 1
+    },
+    {
+      "search_query": "Cybersecurity Engineer",
+      "role_profile": "computer_security",
+      "max_applications": 2
+    },
+    {
+      "search_query": "Cloud Security Engineer",
+      "role_profile": "computer_security",
+      "max_applications": 2
+    }
   ],
-
   "_search_runs_help": "Each entry: search_query is the LinkedIn job-search keyword string. role_profile selects which tailored resume PDF (in tailored_resumes/) gets used and tags the job_tracker entry. max_applications caps how many NEW applications to submit for that query in a single run (jobs already in job_tracker.json don't count against this).",
-
   "date_posted_filter": "past_week",
-
   "date_posted_options": {
-    "past_24h":  { "label": "Past 24 hours", "linkedin_f_TPR": "r86400" },
-    "past_week": { "label": "Past week",     "linkedin_f_TPR": "r604800" },
-    "past_month":{ "label": "Past month",    "linkedin_f_TPR": "r2592000" },
-    "any_time":  { "label": "Any time",      "linkedin_f_TPR": "" }
+    "past_24h": {
+      "label": "Past 24 hours",
+      "linkedin_f_TPR": "r86400"
+    },
+    "past_week": {
+      "label": "Past week",
+      "linkedin_f_TPR": "r604800"
+    },
+    "past_month": {
+      "label": "Past month",
+      "linkedin_f_TPR": "r2592000"
+    },
+    "any_time": {
+      "label": "Any time",
+      "linkedin_f_TPR": ""
+    }
   },
-
   "_date_posted_help": "date_posted_filter selects which entry from date_posted_options to apply to every search in search_runs (via LinkedIn's f_TPR URL parameter). Change date_posted_filter to one of: past_24h, past_week, past_month, any_time.",
-
   "locations": [
     "Buenos Aires, Argentina",
     "Argentina (Remote)",
     "Remote - Latin America",
     "Remote - Europe"
   ],
-
-  "workplace_types": ["remote", "hybrid", "on-site"],
-
+  "workplace_types": [
+    "remote",
+    "hybrid",
+    "on-site"
+  ],
   "_locations_help": "locations/workplace_types describe where to search. workplace_types maps loosely to LinkedIn's f_WT filter (1=on-site, 2=remote, 3=hybrid) — include 'remote' and/or 'hybrid' as desired. Set workplace_types to ['remote'] only for EU/international searches if relocation isn't being pursued.",
-
   "duplicate_check_days_threshold": 30,
-
   "_duplicate_check_help": "Passed to check_company.py as --days-threshold. If the most recent application to a company is older than this many days, reapplying is OK regardless of role profile. If more recent, reapplying is OK only if the new role_profile matches a role_profile already used for that company (same resume). See APPLICATION_POLICY.md.",
+  "use_jev": false,
+  "_use_jev_help": "Optional LLM tier. false (default) = code rules only, no API key needed. true = Jev answers what the rules can't (posting fit, unknown form fields); needs TYPESAFE_API_KEY in the data folder's .env.",
 
   "daily_application_cap": 20,
-
   "_daily_application_cap_help": "Hard ceiling on total NEW applications submitted across all search_runs in one run, regardless of how many max_applications add up to.",
-
   "inter_query_sleep_seconds": 3,
-
   "_inter_query_sleep_help": "Seconds to sleep between search_runs entries so LinkedIn's guest-search path doesn't start returning 429. 3 is a safe default; set to 0 to disable.",
-
   "excluded_companies": [],
-
   "excluded_keywords": [
     "unpaid",
     "internship",
     "commission only",
     "commission-only"
   ],
-
   "_excluded_help": "excluded_companies: skip these companies entirely (case-insensitive, e.g. if you've already had a bad experience with one). excluded_keywords: skip job postings whose title or description contains any of these terms (case-insensitive).",
-
   "role_profiles_enabled": {
     "fullstack_dotnet": true,
     "backend": true,
@@ -80,12 +129,11 @@
     "computer_engineering": true,
     "computer_security": true
   },
-
   "_role_profiles_enabled_help": "Set any role_profile to false to skip its search_runs entries for this run without deleting them from the list above.",
-
   "min_years_experience_filter": null,
-
-  "experience_levels": ["mid_senior", "senior"],
-
+  "experience_levels": [
+    "mid_senior",
+    "senior"
+  ],
   "_experience_levels_help": "Loose guide for which seniority levels to target/apply to (maps to LinkedIn's f_E filter: 1=internship, 2=entry, 3=associate, 4=mid-senior, 5=director, 6=executive). min_years_experience_filter is informational only (null = not enforced)."
 }

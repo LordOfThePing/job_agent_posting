@@ -10,3 +10,6 @@ _probe_*.png
 runs/
 secrets.json
 account_credentials.json
+career_notes.md
+profile.json
+data_dir.txt
