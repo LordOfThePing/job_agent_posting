@@ -45,6 +45,16 @@ pip install -r requirements.txt
 python -m playwright install chromium
 ```
 
+Set your TypeSafe API key in a `.env` file at the repo root — `run.py` and
+`apply_loop.py` refuse to start without it:
+
+```
+TYPESAFE_API_KEY=sk-...
+```
+
+([TypeSafe / Jev][typesafe] is the typed-question SDK used for posting
+screening and field classification.)
+
 ### 2. Configure (required — none of these work out of the box)
 
 Copy the templates and fill in your data:
@@ -124,16 +134,36 @@ python check_company.py "Acme" --role-profile backend
 
 ## Attaching Playwright to your Chrome
 
-LinkedIn blocks fresh Playwright profiles. The expected setup is:
+LinkedIn blocks fresh Playwright profiles, so `browser.py` attaches to a real
+Chrome window over the CDP (Chrome DevTools Protocol) port and reuses a
+persistent, repo-local profile at `.chrome-profile/` (gitignored).
 
-1. Launch your real Chrome with `--remote-debugging-port=9222` and a dedicated
-   user-data-dir.
-2. Sign in to LinkedIn there once by hand.
-3. `browser.py` connects over CDP (`http://localhost:9222`) and reuses that
-   session.
+**On Windows**, `browser.py` auto-launches Chrome from its usual install path
+with the right flags — you don't need to do anything manually. The first time
+you run a live flow, a blank Chrome window opens; sign in to LinkedIn by hand
+once and future runs reuse the session.
 
-The paths are controlled by `.chrome-profile/` in the repo (gitignored). See
-`browser.py` for the connection code.
+**On macOS**, start Chrome yourself before the first run:
+
+```bash
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  --remote-debugging-port=9222 \
+  --user-data-dir="$PWD/.chrome-profile" \
+  --no-first-run --no-default-browser-check
+```
+
+**On Linux:**
+
+```bash
+google-chrome \
+  --remote-debugging-port=9222 \
+  --user-data-dir="$PWD/.chrome-profile" \
+  --no-first-run --no-default-browser-check
+```
+
+Then sign in to LinkedIn in that window once. `browser.py` connects to
+`http://localhost:9222` and uses the first context/page. See `CDP_PORT` and
+`CHROME_PATHS` in `browser.py` to customize.
 
 ## Project layout
 
@@ -158,12 +188,17 @@ tracker.py            — job_tracker.{json,xlsx} writer
 
 ## Caveats
 
-- The private version of this repo hardcodes a specific candidate profile; the
-  public version has placeholders. Code may diverge over time.
+- The public tree is kept in sync from a separate private repo via a scrub
+  script, so the two can drift between releases.
+- Cover-letter templates, `_ROLE_PHRASES`, and `SALARY_EXPECTATION_USD_MONTHLY`
+  in `apply.py` are all seeded with a .NET / TypeScript / Python background.
+  Edit them to your stack and rates.
 - Vendor flows are tuned against LATAM / US / EU English + Spanish postings.
   Portuguese / German are covered in the apply-vocabulary regex but less tested.
 - Workday / Oracle HCM / iCIMS detect-and-bail (`account_required`) rather
   than auto-creating accounts without explicit `secrets.json` opt-in.
+- Streamlit dashboard runs clean with only `Resume.pdf` in the root — you
+  don't need to touch `base_resume.json` just to try it out.
 
 ## License
 
