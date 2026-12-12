@@ -1,0 +1,12 @@
+__pycache__/
+.env
+.venv/
+.pw-profile/
+.chrome-profile/
+*.pyc
+_probe_*.html
+_guest_dump_*.html
+_probe_*.png
+runs/
+secrets.json
+account_credentials.json

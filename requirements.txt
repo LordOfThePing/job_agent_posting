@@ -1,0 +1,6 @@
+typesafe-sdk
+python-dotenv
+playwright
+openpyxl
+streamlit
+pandas
