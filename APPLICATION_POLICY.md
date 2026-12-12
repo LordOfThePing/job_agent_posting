@@ -31,15 +31,3 @@ Client/Project/Responsibilities per job, different headline/summary). Sending
 two clearly different resumes to the same company in a short time window is
 what raises red flags with recruiters/ATS systems — receiving the same resume
 twice for similar postings is normal and not suspicious.
-
-## Known pre-existing duplicates (as of 2026-06-11)
-
-These were applied before this policy existed and are left as-is (no action
-needed, just don't compound them further):
-
-- Blend (2x, same day, same role profile)
-- Yuno (2x, same day, data_ai — different titles: Senior AI Engineer / AI Engineer)
-- ElectroNeek (2x, same day, same role profile)
-- Trinetix (2x, same day, same role profile)
-- EPAM Systems (3x, same day, same role profile)
-- Perform (2x, same day, different role profiles: fullstack_dotnet / data_ai — acceptable under this policy)
