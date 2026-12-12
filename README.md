@@ -67,13 +67,32 @@ Then open each of these and replace the placeholders:
 Also tune per-role salary floors in `apply.py` (`SALARY_EXPECTATION_USD_MONTHLY`)
 and cover-letter copy in `_COVER_LETTER_VARIANTS` / `_ROLE_PHRASES`.
 
-### 3. Generate resume PDFs
+### 3. Provide at least one resume PDF
+
+You have two options:
+
+**Easy path — drop a single PDF.** Put `Resume.pdf` in the repo root. Every
+`role_profile` will fall back to it when the per-role PDF is missing. Good
+for a quick trial run.
+
+```
+job_agent_posting/
+├── Resume.pdf             ← your pre-built resume, any format
+├── apply.py
+└── ...
+```
+
+**Full path — generate per-role PDFs from `base_resume.json`.** Fill in
+`base_resume.json` (copied from the template) and run:
 
 ```bash
 python resume_generator.py --role fullstack_dotnet --no-track
 python resume_generator.py --role fullstack_dotnet --lang es --no-track
 # ...one per role_profile you plan to use
 ```
+
+Generated PDFs land in `tailored_resumes/Resume_<Role>.pdf` and get picked
+up automatically.
 
 ### 4. Launch the dashboard (recommended)
 
