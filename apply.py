@@ -136,9 +136,6 @@ _ROLE_PHRASES: dict[str, str] = {
 }
 
 
-# Cover-letter variants. Rendered with {company}, {role_phrase}, {name}, {city},
-# {years} from CANDIDATE. Edit the copy to your voice — the rotation is
-# deterministic per company so each posting sees a stable variant.
 _COVER_LETTER_VARIANTS: tuple[str, ...] = (
     (
         "Hi — I'm {name}, a software engineer based in {city} with "
@@ -150,8 +147,9 @@ _COVER_LETTER_VARIANTS: tuple[str, ...] = (
     (
         "Hi {company} team — I'm {name}, an engineer based in {city}. "
         "I've spent the last {years} years shipping across .NET, TypeScript, "
-        "and Python. This role caught my eye because {role_phrase}. I'd "
-        "love to walk through the fit in more detail if useful."
+        "and Python. This role caught my eye "
+        "because {role_phrase}. I'd love to walk through the fit in more "
+        "detail if useful."
     ),
     (
         "Hi — {name} here. I'm a {city}-based engineer with ~{years} "
@@ -329,7 +327,7 @@ def _wait_for_modal_content(page: Page, timeout_ms: int = 10_000) -> None:
 def _email_for(company: str) -> str:
     c = (company or "").lower()
     if "simcorp" in c or "dxc" in c:
-        return PEDRO["email_simcorp_dxc"]
+        return PEDRO.get("email_simcorp_dxc", PEDRO["email_default"])
     return PEDRO["email_default"]
 
 
@@ -2369,7 +2367,7 @@ def apply_lever(
     _fill_first_selector(page, [
         'input[name="org"]',
         'input#org-input',
-    ], "ExxonMobil", "org", logs)
+    ], CANDIDATE.get("current_employer", ""), "org", logs)
 
     _fill_first_selector(page, [
         'input[name="urls[LinkedIn]"]',
@@ -5467,7 +5465,7 @@ def apply_generic(
 
     # Delegate everything else — deterministic routing first, Jev fallback
     # second. company + jev_client flow in so the Jev pass can resolve the
-    # SimCorp/DXC email override and the per-role salary expectation.
+    # vendor-specific email overrides and the per-role salary expectation.
     form = page.locator("form").first
     for line in _scan_form_controls(
         page, form, role_profile=role_profile,

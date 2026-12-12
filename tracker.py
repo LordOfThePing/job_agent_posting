@@ -160,5 +160,25 @@ RESUME_BY_PROFILE = {
 }
 
 
+_ROOT_RESUME_FALLBACK = Path(__file__).parent / "Resume.pdf"
+
+
 def resume_for(role_profile: str) -> str:
-    return RESUME_BY_PROFILE.get(role_profile, RESUME_BY_PROFILE["fullstack_dotnet"])
+    """Return the resume PDF path (relative to repo root) for this role_profile.
+
+    Resolution order:
+      1. If the mapped `tailored_resumes/Resume_<Role>.pdf` exists, use it.
+      2. Else if a top-level `Resume.pdf` is present, use that as the
+         single-resume fallback (useful when the user drops a pre-built PDF
+         instead of running `resume_generator.py`).
+      3. Else return the mapped path anyway — the upload call will surface
+         a clear FileNotFound to the apply handler, which is better than
+         silently swapping profiles.
+    """
+    mapped = RESUME_BY_PROFILE.get(role_profile, RESUME_BY_PROFILE["fullstack_dotnet"])
+    root = Path(__file__).parent
+    if (root / mapped).exists():
+        return mapped
+    if _ROOT_RESUME_FALLBACK.exists():
+        return "Resume.pdf"
+    return mapped
